@@ -86,6 +86,14 @@ function distMeters(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
+// log files are untrusted input — anything parsed out of them (filename, ref label,
+// start type, ...) must be escaped before it lands in innerHTML/bindPopup, or a
+// crafted .txt could inject markup/script into whoever opens it in the viewer.
+const ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, ch => ESCAPE_MAP[ch]);
+}
+
 // ---------------------------------------------------------------------
 // Map setup
 // ---------------------------------------------------------------------
@@ -133,7 +141,7 @@ function addOrUpdateRefMarker(record) {
     refMarkers.set(key, entry);
   }
   entry.names.add(record.referenceLocationMode);
-  const list = Array.from(entry.names).join(', ');
+  const list = Array.from(entry.names).map(escapeHtml).join(', ');
   entry.marker.bindPopup(`<b>기준점</b><br>${list}<br>${record.refLat.toFixed(6)}, ${record.refLon.toFixed(6)}`);
 }
 
@@ -149,7 +157,7 @@ function buildRunLayer(record, color) {
       fillOpacity: 0.75,
     });
     marker.bindPopup(
-      `<b>${record.fileName}</b><br>` +
+      `<b>${escapeHtml(record.fileName)}</b><br>` +
       `#${fp.order}${fp.ttff != null ? `, TTFF ${fp.ttff}s` : ''}<br>` +
       `${fp.lat.toFixed(6)}, ${fp.lon.toFixed(6)}<br>` +
       `기준점까지 ${d.toFixed(2)}m`
@@ -167,7 +175,7 @@ function buildRunLayer(record, color) {
         html: `<div style="width:10px;height:10px;border:2px solid ${color};background:#fff;border-radius:2px;transform:rotate(45deg);"></div>`,
         iconSize: [10, 10],
       }),
-    }).bindPopup(`<b>${record.fileName}</b><br>평균 위치 (단순 mean, ${record.fixPoints.length}개 fix)`).addTo(group);
+    }).bindPopup(`<b>${escapeHtml(record.fileName)}</b><br>평균 위치 (단순 mean, ${record.fixPoints.length}개 fix)`).addTo(group);
   }
 
   return group;
@@ -206,10 +214,11 @@ function renderRunList() {
     const r = run.record;
     const el = document.createElement('div');
     el.className = 'run';
+    const safeFileName = escapeHtml(r.fileName);
     const verdictBadge = r.verdict
-      ? `<span class="badge ${r.verdict === 'Pass' ? 'pass' : 'fail'}">${r.verdict}</span>`
+      ? `<span class="badge ${r.verdict === 'Pass' ? 'pass' : 'fail'}">${escapeHtml(r.verdict)}</span>`
       : '';
-    const startBadge = r.startType ? `<span class="badge ${startBadgeClass(r.startType)}">${r.startType}</span>` : '';
+    const startBadge = r.startType ? `<span class="badge ${startBadgeClass(r.startType)}">${escapeHtml(r.startType)}</span>` : '';
     const cepLine = (r.cep50Dist != null)
       ? `R50 <b>${r.cep50Dist.toFixed(2)}m</b> · R95 <b>${r.cep95Dist.toFixed(2)}m</b>`
       : `<span style="opacity:.6">R50/R95 없음(구버전 로그)</span>`;
@@ -218,10 +227,10 @@ function renderRunList() {
       <div class="run-head">
         <input type="checkbox" ${run.visible ? 'checked' : ''} data-id="${run.id}" class="toggle-vis">
         <span class="swatch" style="background:${run.color}"></span>
-        <span class="run-title" title="${r.fileName}">${fmtTime(r.ts) || r.fileName}</span>
+        <span class="run-title" title="${safeFileName}">${fmtTime(r.ts) || safeFileName}</span>
       </div>
       <div class="run-meta">
-        ${startBadge} ${verdictBadge} &nbsp;· 기준점: ${r.referenceLocationMode}<br>
+        ${startBadge} ${verdictBadge} &nbsp;· 기준점: ${escapeHtml(r.referenceLocationMode)}<br>
         mean <b>${r.meanDist != null ? r.meanDist.toFixed(2) + 'm' : '-'}</b> · ${cepLine} · n=${r.n ?? r.fixPoints.length}
       </div>
       <div class="run-actions">
