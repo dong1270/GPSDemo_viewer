@@ -9,7 +9,7 @@ const CONDITION_LINE = /Condition : (.+?) , Start: (.+?) , (.+?), Test Count: \d
 const VERDICT_LINE = /OKs = \d+ \([\d.]+\), threshold = [\d.]+, verdict: (\w+)/;
 const REF_DISTANCE_LINE = /Ref Distance: mean=([\d.\-]+)m, min=([\d.\-]+)m, max=([\d.\-]+)m(?:, R50=([\d.\-]+)m, R95=([\d.\-]+)m)? \(n=(\d+)\)/;
 const TESTING_BLOCK_START = /(\d+) testing/g;
-const FIX_LATLON = /lat=([\d.\-]+) lon=([\d.\-]+)/;
+const FIX_LATLON = /lat=([\d.\-]+) lon=([\d.\-]+)(?:\s+acc=([\d.\-]+|--))?/;
 const TTFF_VALUE = /TTFF:(\d+) sec/;
 const FILENAME_TIMESTAMP = /GPSDemo_marginal_test_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})\.txt$/;
 
@@ -61,10 +61,16 @@ function parseLog(fileName, text) {
     const fix = FIX_LATLON.exec(block);
     if (!fix) continue;
     const ttffM = TTFF_VALUE.exec(block);
+    // acc = Location.getAccuracy() (68% confidence radius, m) as self-reported by the
+    // location engine at fix time - see FragDistance.formatAccuracy(). Absent in older
+    // logs (pre-acc format) and "--" when the fix itself had hasAccuracy()==false.
+    const accStr = fix[3];
+    const acc = (accStr != null && accStr !== '--') ? parseFloat(accStr) : null;
     record.fixPoints.push({
       order: starts[i].n,
       lat: parseFloat(fix[1]),
       lon: parseFloat(fix[2]),
+      acc,
       ttff: ttffM ? parseInt(ttffM[1], 10) : null,
     });
   }
@@ -160,7 +166,8 @@ function buildRunLayer(record, color) {
       `<b>${escapeHtml(record.fileName)}</b><br>` +
       `#${fp.order}${fp.ttff != null ? `, TTFF ${fp.ttff}s` : ''}<br>` +
       `${fp.lat.toFixed(6)}, ${fp.lon.toFixed(6)}<br>` +
-      `기준점까지 ${d.toFixed(2)}m`
+      `기준점까지 ${d.toFixed(2)}m` +
+      (fp.acc != null ? `<br>엔진 acc(HEPE): ${fp.acc.toFixed(2)}m` : '')
     );
     marker.addTo(group);
   });
@@ -191,6 +198,25 @@ function buildCepLayer(record, color) {
     L.circle([record.refLat, record.refLon], { radius: record.cep95Dist, color, weight: 1, dashArray: '2 6', fillOpacity: 0 })
       .bindTooltip(`R95 = ${record.cep95Dist.toFixed(2)}m`, { permanent: false }).addTo(group);
   }
+  return group;
+}
+
+// per-fix engine-reported accuracy (HEPE) circles - distinct from buildCepLayer's
+// aggregate R50/R95 circles: one circle per fix, centered on that fix, radius = the
+// location engine's own 68%-confidence estimate at that moment (not a stat over all fixes).
+function buildAccLayer(record, color) {
+  const group = L.layerGroup();
+  record.fixPoints.forEach(fp => {
+    if (fp.acc == null) return;
+    L.circle([fp.lat, fp.lon], {
+      radius: fp.acc,
+      color,
+      weight: 1,
+      dashArray: '3 3',
+      fillColor: color,
+      fillOpacity: 0.06,
+    }).bindTooltip(`엔진 acc: ${fp.acc.toFixed(2)}m (#${fp.order})`, { permanent: false }).addTo(group);
+  });
   return group;
 }
 
@@ -235,6 +261,7 @@ function renderRunList() {
       </div>
       <div class="run-actions">
         <label><input type="checkbox" class="toggle-cep" data-id="${run.id}" ${run.cepVisible ? 'checked' : ''}> R50/R95 원</label>
+        <label><input type="checkbox" class="toggle-acc" data-id="${run.id}" ${run.accVisible ? 'checked' : ''}> 엔진 acc 원</label>
         <button class="run-remove" data-id="${run.id}">삭제</button>
       </div>
     `;
@@ -255,6 +282,13 @@ function renderRunList() {
       if (run.cepVisible) run.cepLayer.addTo(map); else map.removeLayer(run.cepLayer);
     });
   });
+  list.querySelectorAll('.toggle-acc').forEach(cb => {
+    cb.addEventListener('change', e => {
+      const run = runs.get(e.target.dataset.id);
+      run.accVisible = e.target.checked;
+      if (run.accVisible) run.accLayer.addTo(map); else map.removeLayer(run.accLayer);
+    });
+  });
   list.querySelectorAll('.run-remove').forEach(btn => {
     btn.addEventListener('click', e => removeRun(e.target.dataset.id));
   });
@@ -265,6 +299,7 @@ function removeRun(id) {
   if (!run) return;
   map.removeLayer(run.layerGroup);
   map.removeLayer(run.cepLayer);
+  map.removeLayer(run.accLayer);
   runs.delete(id);
   renderRunList();
 }
@@ -274,8 +309,9 @@ function addRun(record) {
   const color = nextColor();
   const layerGroup = buildRunLayer(record, color).addTo(map);
   const cepLayer = buildCepLayer(record, color); // hidden by default
+  const accLayer = buildAccLayer(record, color); // hidden by default
   addOrUpdateRefMarker(record);
-  runs.set(id, { id, record, color, layerGroup, cepLayer, visible: true, cepVisible: false });
+  runs.set(id, { id, record, color, layerGroup, cepLayer, accLayer, visible: true, cepVisible: false, accVisible: false });
   renderRunList();
 }
 
